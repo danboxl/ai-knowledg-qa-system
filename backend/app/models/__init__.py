@@ -82,7 +82,7 @@ class ChatSession:
 
     def add_message(self, role: str, content: str, sources: List[Dict[str, Any]] = None) -> ChatMessage:
         """添加消息"""
-        from . import generate_id
+        from ..utils import generate_id
         message = ChatMessage(
             id=generate_id(),
             session_id=self.id,
