@@ -38,6 +38,7 @@ export async function sendQuestion(request: ChatRequest): Promise<ChatResponse> 
 
 /**
  * 发送问题（流式）
+ * 使用 fetch 实现，支持 POST 请求和自动重试
  */
 export function createStreamChat(
   request: ChatRequest,
@@ -46,60 +47,10 @@ export function createStreamChat(
   onError: (error: string) => void,
   onDone: () => void
 ): () => void {
-  let connectCount = 0
-  const maxAttempts = 3
-
-  const connect = () => {
-    const eventSource = new EventSource(
-      `/api/chat/ask/stream?query=${encodeURIComponent(request.query)}&session_id=${request.session_id || ''}&top_k=${request.top_k || 5}`
-    )
-
-    eventSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data)
-
-        switch (data.type) {
-          case 'content':
-          case 'answer':
-            onMessage(data.content, 'content')
-            break
-          case 'sources':
-            onSources(data.sources || [], data.session_id)
-            break
-          case 'error':
-            onError(data.content)
-            break
-          case 'done':
-          case 'close':
-            eventSource.close()
-            onDone()
-            break
-        }
-      } catch (e) {
-        console.error('Parse SSE error:', e)
-      }
-    }
-
-    eventSource.onerror = () => {
-      eventSource.close()
-
-      // 自动重连
-      if (connectCount < maxAttempts) {
-        connectCount++
-        console.log(`SSE reconnecting... (${connectCount}/${maxAttempts})`)
-        setTimeout(connect, 1000)
-      } else {
-        onError('连接失败，请检查网络')
-        onDone()
-      }
-    }
-
-    return eventSource
-  }
-
-  // 使用fetch进行流式请求（更可靠）
   const controller = new AbortController()
   let finished = false
+  let retryCount = 0
+  const maxRetries = 2
 
   const fetchStream = async () => {
     try {
@@ -111,6 +62,10 @@ export function createStreamChat(
         body: JSON.stringify(request),
         signal: controller.signal
       })
+
+      if (!response.ok) {
+        throw new Error(`HTTP error: ${response.status}`)
+      }
 
       const reader = response.body?.getReader()
       if (!reader) {
@@ -136,6 +91,9 @@ export function createStreamChat(
                 case 'content':
                   onMessage(data.content, 'content')
                   break
+                case 'answer':
+                  onMessage(data.content, 'answer')
+                  break
                 case 'sources':
                   onSources(data.sources || [], data.session_id)
                   break
@@ -160,8 +118,16 @@ export function createStreamChat(
       }
     } catch (e: any) {
       if (e.name !== 'AbortError') {
-        onError(e.message || '请求失败')
-        onDone()
+        // 自动重试
+        if (retryCount < maxRetries) {
+          retryCount++
+          console.log(`请求失败，${1000 * retryCount}ms 后重试... (${retryCount}/${maxRetries})`)
+          await new Promise(resolve => setTimeout(resolve, 1000 * retryCount))
+          await fetchStream()
+        } else {
+          onError(e.message || '请求失败')
+          onDone()
+        }
       }
     }
   }

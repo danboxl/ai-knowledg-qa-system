@@ -91,10 +91,11 @@ class VectorStore:
         """根据文档ID删除所有相关块"""
         collection = self.get_or_create_collection(collection_name)
         try:
-            # 删除该文档的所有块
             collection.delete(where={"document_id": document_id})
-        except Exception:
-            pass
+            print(f"成功从向量库删除文档 {document_id} 的所有块")
+        except Exception as e:
+            print(f"从向量库删除文档块失败: document_id={document_id}, 错误: {e}")
+            raise
 
     def get_collection_count(self, collection_name: str = "documents") -> int:
         """获取集合中的文档数量"""
@@ -105,8 +106,10 @@ class VectorStore:
         """重置集合"""
         try:
             self._client.delete_collection(collection_name)
-        except Exception:
-            pass
+            print(f"成功重置向量库集合: {collection_name}")
+        except Exception as e:
+            print(f"重置向量库集合失败: {collection_name}, 错误: {e}")
+            raise
 
     def is_connected(self) -> bool:
         """检查连接状态"""

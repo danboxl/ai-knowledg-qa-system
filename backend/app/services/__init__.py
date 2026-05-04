@@ -7,6 +7,7 @@ from .document import document_processor
 from .document_store import document_store
 from .session_store import session_store
 from .rag import rag_service
+from .storage import JSONFileStorage
 
 __all__ = [
     "vector_store",
@@ -15,4 +16,5 @@ __all__ = [
     "document_store",
     "session_store",
     "rag_service",
+    "JSONFileStorage",
 ]

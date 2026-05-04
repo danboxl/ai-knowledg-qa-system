@@ -86,6 +86,9 @@ export const useChatStore = defineStore('chat', () => {
     return new Promise<void>((resolve, reject) => {
       sending.value = true
 
+      // 保存发送消息时的会话ID，确保消息添加到正确的会话
+      const activeSessionId = currentSessionId.value
+
       // 添加用户消息
       const userMsgId = `msg-${Date.now()}`
       messages.value.push({
@@ -111,41 +114,49 @@ export const useChatStore = defineStore('chat', () => {
       cancelFn = createStreamChat(
         {
           query,
-          session_id: currentSessionId.value || undefined
+          session_id: activeSessionId || undefined
         },
         // onMessage
         (content, type) => {
-          const aiMsg = messages.value.find(m => m.id === aiMsgId)
-          if (aiMsg) {
-            aiMsg.content += content
+          // 只更新当前活跃会话的消息
+          if (currentSessionId.value === activeSessionId) {
+            const aiMsg = messages.value.find(m => m.id === aiMsgId)
+            if (aiMsg) {
+              aiMsg.content += content
+            }
           }
         },
         // onSources
         (sources, sessionId) => {
-          currentSources.value = sources
-          const aiMsg = messages.value.find(m => m.id === aiMsgId)
-          if (aiMsg) {
-            aiMsg.sources = sources
-          }
-          // 更新当前会话ID（如果是新会话）
-          if (sessionId && sessionId !== currentSessionId.value) {
-            currentSessionId.value = sessionId
+          // 只更新当前活跃会话的消息
+          if (currentSessionId.value === activeSessionId) {
+            currentSources.value = sources
+            const aiMsg = messages.value.find(m => m.id === aiMsgId)
+            if (aiMsg) {
+              aiMsg.sources = sources
+            }
           }
         },
         // onError
         (error) => {
-          const aiMsg = messages.value.find(m => m.id === aiMsgId)
-          if (aiMsg) {
-            aiMsg.error = error
-            aiMsg.loading = false
+          // 只更新当前活跃会话的消息
+          if (currentSessionId.value === activeSessionId) {
+            const aiMsg = messages.value.find(m => m.id === aiMsgId)
+            if (aiMsg) {
+              aiMsg.error = error
+              aiMsg.loading = false
+            }
           }
         },
         // onDone
         () => {
           sending.value = false
-          const aiMsg = messages.value.find(m => m.id === aiMsgId)
-          if (aiMsg) {
-            aiMsg.loading = false
+          // 只更新当前活跃会话的消息
+          if (currentSessionId.value === activeSessionId) {
+            const aiMsg = messages.value.find(m => m.id === aiMsgId)
+            if (aiMsg) {
+              aiMsg.loading = false
+            }
           }
           onComplete?.()
           resolve()

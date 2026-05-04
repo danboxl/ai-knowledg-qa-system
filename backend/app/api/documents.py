@@ -86,8 +86,23 @@ async def upload_document(
 def process_document_task(doc_id: str, file_path: str, filename: str):
     """后台处理文档任务"""
     import asyncio
+    import concurrent.futures
 
-    async def _process():
+    def _process_sync():
+        """同步包装器，用于在线程池中执行"""
+        loop = None
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(_process_async())
+        except Exception as e:
+            print(f"文档处理失败: {doc_id}, 错误: {e}")
+        finally:
+            if loop:
+                loop.close()
+
+    async def _process_async():
+        """异步处理逻辑"""
         try:
             # 1. 提取文档内容
             result = document_processor.process_file(file_path, filename)
@@ -160,15 +175,10 @@ def process_document_task(doc_id: str, file_path: str, filename: str):
             )
             print(f"文档处理失败: {doc_id}, 错误: {e}")
 
-    # 在新的事件循环中运行异步任务
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            loop.create_task(_process())
-        else:
-            loop.run_until_complete(_process())
-    except RuntimeError:
-        asyncio.run(_process())
+    # 使用线程池执行同步包装器，避免事件循环冲突
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    executor.submit(_process_sync)
+    executor.shutdown(wait=False)
 
 
 @router.get("/list", response_model=DocumentListResponse)

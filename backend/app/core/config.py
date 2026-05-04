@@ -3,7 +3,7 @@
 """
 from pydantic_settings import BaseSettings
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List
 import os
 
 
@@ -31,6 +31,15 @@ class Settings(BaseSettings):
     chunk_overlap: int = 50
     top_k: int = 5
 
+    # 数据持久化配置
+    data_dir: str = "./data"
+
+    # CORS 配置
+    cors_origins: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000"
+
+    # API 超时配置（秒）
+    api_timeout: float = 120.0
+
     # 服务器配置
     host: str = "0.0.0.0"
     port: int = 8000
@@ -50,6 +59,17 @@ class Settings(BaseSettings):
         path = Path(self.chroma_persist_directory)
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    def get_data_dir(self) -> Path:
+        """获取数据持久化目录"""
+        path = Path(self.data_dir)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        """获取CORS允许的源列表"""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
 
 # 全局配置实例
