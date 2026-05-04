@@ -51,7 +51,7 @@ export async function uploadDocument(
       }
     }
   )
-  return response
+  return response.data
 }
 
 /**

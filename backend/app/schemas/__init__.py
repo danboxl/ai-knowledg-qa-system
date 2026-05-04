@@ -62,6 +62,19 @@ class DocumentDeleteResponse(BaseModel):
     message: str
 
 
+class DocumentChunk(BaseModel):
+    """文档内容片段"""
+    chunk_index: int
+    content: str
+
+
+class DocumentContentResponse(BaseModel):
+    """文档内容预览响应"""
+    document_id: str
+    filename: str
+    chunks: List[DocumentChunk]
+
+
 # ============ 聊天相关 Schemas ============
 
 class ChatMessage(BaseModel):

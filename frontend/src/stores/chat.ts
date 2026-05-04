@@ -8,14 +8,12 @@ import {
   createSession,
   deleteSession,
   getSessionMessages,
-  type Session,
-  type ChatMessage
+  type Session
 } from '@/api/sessions'
-import { createStreamChat, type ChatSource } from '@/api/chat'
+import { createStreamChat, type ChatSource, type ChatMessage } from '@/api/chat'
 
 export interface ChatMessageItem extends ChatMessage {
   id: string
-  sources: ChatSource[]
   loading?: boolean
   error?: string
 }
@@ -68,7 +66,7 @@ export const useChatStore = defineStore('chat', () => {
 
     try {
       const response = await getSessionMessages(sessionId)
-      messages.value = response.messages.map((msg, index) => ({
+      messages.value = response.messages.map((msg: ChatMessage, index: number) => ({
         ...msg,
         id: `msg-${index}`,
         sources: msg.sources || []
@@ -83,7 +81,7 @@ export const useChatStore = defineStore('chat', () => {
 
   // 发送消息（流式）
   function sendMessageStream(query: string, onComplete?: () => void) {
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<void>((resolve) => {
       sending.value = true
 
       // 保存发送消息时的会话ID，确保消息添加到正确的会话
@@ -109,15 +107,13 @@ export const useChatStore = defineStore('chat', () => {
       }
       messages.value.push(aiMessage)
 
-      let cancelFn: (() => void) | null = null
-
-      cancelFn = createStreamChat(
+      createStreamChat(
         {
           query,
           session_id: activeSessionId || undefined
         },
         // onMessage
-        (content, type) => {
+        (content: string) => {
           // 只更新当前活跃会话的消息
           if (currentSessionId.value === activeSessionId) {
             const aiMsg = messages.value.find(m => m.id === aiMsgId)
@@ -127,7 +123,7 @@ export const useChatStore = defineStore('chat', () => {
           }
         },
         // onSources
-        (sources, sessionId) => {
+        (sources: ChatSource[]) => {
           // 只更新当前活跃会话的消息
           if (currentSessionId.value === activeSessionId) {
             currentSources.value = sources
@@ -138,7 +134,7 @@ export const useChatStore = defineStore('chat', () => {
           }
         },
         // onError
-        (error) => {
+        (error: string) => {
           // 只更新当前活跃会话的消息
           if (currentSessionId.value === activeSessionId) {
             const aiMsg = messages.value.find(m => m.id === aiMsgId)
@@ -162,9 +158,6 @@ export const useChatStore = defineStore('chat', () => {
           resolve()
         }
       )
-
-      // 返回取消函数
-      return cancelFn
     })
   }
 

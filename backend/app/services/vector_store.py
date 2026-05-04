@@ -97,6 +97,38 @@ class VectorStore:
             print(f"从向量库删除文档块失败: document_id={document_id}, 错误: {e}")
             raise
 
+    def get_chunks_by_document_id(
+        self,
+        collection_name: str,
+        document_id: str
+    ) -> List[Dict[str, Any]]:
+        """根据文档ID获取所有内容块"""
+        collection = self.get_or_create_collection(collection_name)
+        try:
+            results = collection.get(
+                where={"document_id": document_id},
+                include=["documents", "metadatas"]
+            )
+
+            if not results["ids"]:
+                return []
+
+            chunks = []
+            for i, doc_id in enumerate(results["ids"]):
+                chunks.append({
+                    "id": doc_id,
+                    "content": results["documents"][i] if results["documents"] else "",
+                    "metadata": results["metadatas"][i] if results["metadatas"] else {},
+                    "chunk_index": results["metadatas"][i].get("chunk_index", i) if results["metadatas"] else i
+                })
+
+            # 按 chunk_index 排序
+            chunks.sort(key=lambda x: x["chunk_index"])
+            return chunks
+        except Exception as e:
+            print(f"获取文档块失败: document_id={document_id}, 错误: {e}")
+            return []
+
     def get_collection_count(self, collection_name: str = "documents") -> int:
         """获取集合中的文档数量"""
         collection = self.get_or_create_collection(collection_name)

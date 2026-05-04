@@ -9,7 +9,9 @@ import shutil
 from ..schemas import (
     DocumentResponse,
     DocumentListResponse,
-    DocumentDeleteResponse
+    DocumentDeleteResponse,
+    DocumentContentResponse,
+    DocumentChunk
 )
 from ..services import document_store, vector_store, embedding_service, document_processor
 from ..utils import get_file_type, generate_id
@@ -221,6 +223,29 @@ async def get_document(doc_id: str):
         chunk_count=doc.chunk_count,
         created_at=doc.created_at,
         updated_at=doc.updated_at
+    )
+
+
+@router.get("/{doc_id}/content", response_model=DocumentContentResponse)
+async def get_document_content(doc_id: str):
+    """获取文档内容片段"""
+    doc = document_store.get_document(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+
+    if doc.status != "ready":
+        raise HTTPException(status_code=400, detail="文档尚未处理完成，无法预览内容")
+
+    # 从向量库中获取该文档的所有块
+    chunks = vector_store.get_chunks_by_document_id("documents", doc_id)
+
+    return DocumentContentResponse(
+        document_id=doc_id,
+        filename=doc.filename,
+        chunks=[
+            DocumentChunk(chunk_index=chunk["chunk_index"], content=chunk["content"])
+            for chunk in chunks
+        ]
     )
 
 

@@ -29,7 +29,7 @@
       </div>
 
       <div class="sidebar-footer">
-        <el-button @click="$router.push('/documents')">
+        <el-button @click="router.push('/documents')">
           <el-icon><Document /></el-icon>
           文档管理
         </el-button>
@@ -63,14 +63,28 @@
           :class="msg.role"
         >
           <div class="message-avatar">
-            <el-avatar :size="36" :icon="msg.role === 'user' ? 'User' : 'ChatDotRound'" />
+            <el-avatar :size="36" :icon="msg.role === 'user' ? UserIcon : BotIcon" />
           </div>
           <div class="message-content">
+            <div class="message-header" v-if="msg.role === 'assistant'">
+              <span class="message-time">{{ formatTime(msg.created_at) }}</span>
+              <div class="message-actions">
+                <el-tooltip content="复制" placement="top">
+                  <el-button text size="small" @click="copyMessage(msg.content)" class="action-btn">
+                    <el-icon><CopyDocument /></el-icon>
+                  </el-button>
+                </el-tooltip>
+              </div>
+            </div>
             <div class="message-text markdown-body" v-html="renderMarkdown(msg.content)"></div>
-
             <div v-if="msg.loading" class="message-loading">
-              <el-icon class="is-loading"><Loading /></el-icon>
-              正在思考...
+              <span class="loading-text">正在思考</span>
+              <span class="loading-dots">
+                <span class="dot"></span>
+                <span class="dot"></span>
+                <span class="dot"></span>
+              </span>
+              <span class="typing-cursor"></span>
             </div>
 
             <div v-if="msg.error" class="message-error">
@@ -80,11 +94,22 @@
             <div v-if="msg.sources && msg.sources.length > 0" class="message-sources">
               <div class="sources-header">
                 <el-icon><Tickets /></el-icon>
-                参考来源 ({{ msg.sources.length }})
+                <span>参考来源 ({{ msg.sources.length }})</span>
               </div>
-              <div class="source-item" v-for="(source, idx) in msg.sources" :key="idx">
-                <span class="source-name">{{ source.document_name }}</span>
-                <span class="source-score">相关度: {{ (source.score * 100).toFixed(0) }}%</span>
+              <div
+                class="source-item"
+                v-for="(source, idx) in msg.sources"
+                :key="idx"
+                @click="handleSourceClick(source)"
+              >
+                <div class="source-info">
+                  <el-icon class="source-icon"><Document /></el-icon>
+                  <span class="source-name">{{ source.document_name }}</span>
+                </div>
+                <div class="source-meta">
+                  <span class="source-score">{{ (source.score * 100).toFixed(0) }}%</span>
+                  <el-icon class="source-arrow"><ArrowRight /></el-icon>
+                </div>
               </div>
             </div>
           </div>
@@ -113,14 +138,60 @@
         </el-button>
       </div>
     </main>
+
+    <!-- 文档预览抽屉 -->
+    <el-drawer
+      v-model="previewDrawerVisible"
+      title="文档预览"
+      size="500px"
+      direction="rtl"
+      @open="loadPreviewContent"
+    >
+      <template #header>
+        <div class="preview-header">
+          <span>文档预览</span>
+        </div>
+      </template>
+      <div class="preview-content" v-if="previewDocument">
+        <div class="preview-info">
+          <el-descriptions :column="1" border>
+            <el-descriptions-item label="文件名">{{ previewDocument.filename }}</el-descriptions-item>
+            <el-descriptions-item label="类型">{{ previewDocument.file_type.toUpperCase() }}</el-descriptions-item>
+            <el-descriptions-item label="块数">{{ previewDocument.chunk_count }}</el-descriptions-item>
+          </el-descriptions>
+        </div>
+        <div class="preview-divider"></div>
+        <div class="preview-section">
+          <h4>文档内容片段</h4>
+          <div class="preview-loading" v-if="previewLoading">
+            <el-icon class="is-loading"><Loading /></el-icon>
+            加载中...
+          </div>
+          <div class="preview-chunks" v-else>
+            <div
+              v-for="(chunk, index) in previewChunks"
+              :key="index"
+              class="chunk-item"
+            >
+              <div class="chunk-header">
+                <span class="chunk-label">片段 {{ index + 1 }}</span>
+              </div>
+              <div class="chunk-content">{{ chunk.content }}</div>
+            </div>
+            <el-empty v-if="previewChunks.length === 0" description="暂无内容" />
+          </div>
+        </div>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted } from 'vue'
+import { ref, nextTick, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { marked } from 'marked'
 import { useChatStore } from '@/stores/chat'
+import { useDocumentStore } from '@/stores/documents'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Plus,
@@ -131,14 +202,25 @@ import {
   User,
   Promotion,
   Loading,
-  Tickets
+  Tickets,
+  CopyDocument,
+  ArrowRight
 } from '@element-plus/icons-vue'
+import type { ChatSource } from '@/api/chat'
 
 const router = useRouter()
 const chatStore = useChatStore()
+const documentStore = useDocumentStore()
+
+// 暴露 router 到模板
+defineExpose({ router })
 
 const inputText = ref('')
 const messageListRef = ref<HTMLElement | null>(null)
+const previewDrawerVisible = ref(false)
+const previewLoading = ref(false)
+const previewChunks = ref<Array<{chunk_index: number; content: string}>>([])
+const previewDocumentId = ref<string | null>(null)
 
 const quickQuestions = [
   '这个系统能做什么？',
@@ -146,10 +228,62 @@ const quickQuestions = [
   '支持哪些文件格式？'
 ]
 
+const UserIcon = User
+const BotIcon = ChatDotRound
+
+// 预览的文档
+const previewDocument = computed(() => {
+  if (!previewDocumentId.value) return null
+  return documentStore.documents.find(doc => doc.id === previewDocumentId.value)
+})
+
+// 格式化时间
+function formatTime(timeStr?: string): string {
+  if (!timeStr) return ''
+  const date = new Date(timeStr)
+  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+}
+
 // 渲染Markdown
 function renderMarkdown(text: string): string {
   if (!text) return ''
   return marked.parse(text) as string
+}
+
+// 复制消息
+async function copyMessage(content: string) {
+  try {
+    await navigator.clipboard.writeText(content)
+    ElMessage.success('已复制到剪贴板')
+  } catch (error) {
+    ElMessage.error('复制失败')
+  }
+}
+
+// 来源点击
+async function handleSourceClick(source: ChatSource) {
+  previewDocumentId.value = source.document_id
+  previewDrawerVisible.value = true
+}
+
+// 加载预览内容
+async function loadPreviewContent() {
+  if (!previewDocumentId.value) return
+  previewLoading.value = true
+  try {
+    const response = await fetch(`/api/documents/${previewDocumentId.value}/content`)
+    if (response.ok) {
+      const data = await response.json()
+      previewChunks.value = data.chunks || []
+    } else {
+      previewChunks.value = []
+    }
+  } catch (error) {
+    console.error('加载预览失败:', error)
+    previewChunks.value = []
+  } finally {
+    previewLoading.value = false
+  }
 }
 
 // 发送消息
@@ -202,6 +336,7 @@ function scrollToBottom() {
 
 onMounted(async () => {
   await chatStore.init()
+  await documentStore.init()
   scrollToBottom()
 })
 </script>
@@ -210,7 +345,7 @@ onMounted(async () => {
 .chat-container {
   display: flex;
   height: 100vh;
-  background: #f5f7fa;
+  background: linear-gradient(135deg, #f5f7fa 0%, #e4e8f0 100%);
 }
 
 /* 侧边栏 */
@@ -220,6 +355,7 @@ onMounted(async () => {
   border-right: 1px solid #e4e7ed;
   display: flex;
   flex-direction: column;
+  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.05);
 }
 
 .sidebar-header {
@@ -230,6 +366,7 @@ onMounted(async () => {
 .sidebar-header h2 {
   margin: 0 0 16px 0;
   font-size: 18px;
+  font-weight: 600;
   color: #303133;
 }
 
@@ -245,7 +382,7 @@ onMounted(async () => {
   padding: 12px;
   border-radius: 8px;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: all 0.2s;
   margin-bottom: 4px;
 }
 
@@ -254,7 +391,7 @@ onMounted(async () => {
 }
 
 .session-item.active {
-  background: #ecf5ff;
+  background: linear-gradient(135deg, #ecf5ff 0%, #e6f0ff 100%);
   color: #409eff;
 }
 
@@ -332,12 +469,30 @@ onMounted(async () => {
 
 .quick-tag {
   cursor: pointer;
+  transition: all 0.2s;
+}
+
+.quick-tag:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(64, 158, 255, 0.3);
 }
 
 /* 消息样式 */
 .message {
   display: flex;
-  margin-bottom: 20px;
+  margin-bottom: 24px;
+  animation: messageSlideIn 0.3s ease;
+}
+
+@keyframes messageSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .message.user {
@@ -349,6 +504,14 @@ onMounted(async () => {
   margin: 0 12px;
 }
 
+.message-avatar :deep(.el-avatar) {
+  background: linear-gradient(135deg, #409eff 0%, #66b1ff 100%);
+}
+
+.message.user .message-avatar :deep(.el-avatar) {
+  background: linear-gradient(135deg, #67c23a 0%, #85ce61 100%);
+}
+
 .message-content {
   max-width: 70%;
 }
@@ -357,42 +520,138 @@ onMounted(async () => {
   text-align: right;
 }
 
+.message-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.message-time {
+  font-size: 12px;
+  color: #909399;
+}
+
+.message-actions {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.message:hover .message-actions {
+  opacity: 1;
+}
+
+.action-btn {
+  padding: 4px;
+  color: #909399;
+  transition: color 0.2s;
+}
+
+.action-btn:hover {
+  color: #409eff;
+}
+
 .message-text {
-  padding: 12px 16px;
-  border-radius: 12px;
+  padding: 14px 18px;
+  border-radius: 16px;
   background: #fff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  line-height: 1.6;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+  line-height: 1.7;
+  transition: box-shadow 0.2s;
+}
+
+.message-text:hover {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
 }
 
 .message.user .message-text {
-  background: #409eff;
+  background: linear-gradient(135deg, #409eff 0%, #66b1ff 100%);
   color: #fff;
+  box-shadow: 0 2px 12px rgba(64, 158, 255, 0.3);
 }
 
+/* 加载动画 */
 .message-loading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-top: 8px;
   color: #909399;
   font-size: 13px;
+}
+
+.loading-text {
+  margin-right: 4px;
+}
+
+.loading-dots {
+  display: flex;
+  gap: 3px;
+}
+
+.dot {
+  width: 4px;
+  height: 4px;
+  background: #909399;
+  border-radius: 50%;
+  animation: bounce 1.4s infinite ease-in-out both;
+}
+
+.dot:nth-child(1) {
+  animation-delay: -0.32s;
+}
+
+.dot:nth-child(2) {
+  animation-delay: -0.16s;
+}
+
+@keyframes bounce {
+  0%, 80%, 100% {
+    transform: scale(0);
+  }
+  40% {
+    transform: scale(1);
+  }
+}
+
+.typing-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 14px;
+  background: #409eff;
+  margin-left: 4px;
+  animation: blink 1s infinite;
+  vertical-align: middle;
+}
+
+@keyframes blink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
 }
 
 .message-error {
   margin-top: 8px;
 }
 
+/* 来源列表 */
 .message-sources {
-  margin-top: 12px;
-  padding: 12px;
-  background: #f5f7fa;
-  border-radius: 8px;
+  margin-top: 14px;
+  padding: 14px;
+  background: linear-gradient(135deg, #f5f7fa 0%, #f0f2f5 100%);
+  border-radius: 12px;
   font-size: 13px;
+  border: 1px solid #e4e7ed;
 }
 
 .sources-header {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   color: #606266;
   font-weight: 500;
 }
@@ -400,20 +659,66 @@ onMounted(async () => {
 .source-item {
   display: flex;
   justify-content: space-between;
-  padding: 6px 0;
-  border-bottom: 1px solid #e4e7ed;
+  align-items: center;
+  padding: 10px 12px;
+  background: #fff;
+  border-radius: 8px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  border: 1px solid transparent;
 }
 
 .source-item:last-child {
-  border-bottom: none;
+  margin-bottom: 0;
+}
+
+.source-item:hover {
+  border-color: #409eff;
+  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.15);
+  transform: translateX(4px);
+}
+
+.source-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.source-icon {
+  color: #909399;
+  font-size: 14px;
 }
 
 .source-name {
   color: #409eff;
+  font-weight: 500;
+}
+
+.source-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .source-score {
-  color: #909399;
+  color: #67c23a;
+  font-weight: 500;
+  font-size: 12px;
+  background: rgba(103, 194, 58, 0.1);
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.source-arrow {
+  color: #c0c4cc;
+  font-size: 12px;
+  transition: all 0.2s;
+}
+
+.source-item:hover .source-arrow {
+  color: #409eff;
+  transform: translateX(2px);
 }
 
 /* 输入区域 */
@@ -424,9 +729,83 @@ onMounted(async () => {
   display: flex;
   gap: 12px;
   align-items: flex-end;
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.03);
 }
 
 .input-area .el-textarea {
   flex: 1;
+}
+
+/* 预览抽屉样式 */
+.preview-header {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.preview-content {
+  padding: 0 4px;
+}
+
+.preview-info {
+  margin-bottom: 16px;
+}
+
+.preview-divider {
+  height: 1px;
+  background: #e4e7ed;
+  margin: 16px 0;
+}
+
+.preview-section h4 {
+  margin: 0 0 12px 0;
+  font-size: 14px;
+  color: #606266;
+}
+
+.preview-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px;
+  color: #909399;
+}
+
+.preview-chunks {
+  max-height: calc(100vh - 400px);
+  overflow-y: auto;
+}
+
+.chunk-item {
+  margin-bottom: 16px;
+  padding: 12px;
+  background: #f5f7fa;
+  border-radius: 8px;
+  border-left: 3px solid #409eff;
+}
+
+.chunk-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.chunk-label {
+  font-weight: 500;
+  color: #303133;
+  font-size: 13px;
+}
+
+.chunk-content {
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.6;
+  max-height: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
 }
 </style>

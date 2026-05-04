@@ -13,7 +13,7 @@ export interface ChatSource {
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system'
   content: string
-  sources?: ChatSource[]
+  sources: ChatSource[]
   created_at?: string
 }
 
@@ -42,8 +42,8 @@ export async function sendQuestion(request: ChatRequest): Promise<ChatResponse> 
  */
 export function createStreamChat(
   request: ChatRequest,
-  onMessage: (content: string, type: string) => void,
-  onSources: (sources: ChatSource[], sessionId: string) => void,
+  onMessage: (content: string) => void,
+  onSources: (sources: ChatSource[]) => void,
   onError: (error: string) => void,
   onDone: () => void
 ): () => void {
@@ -89,13 +89,13 @@ export function createStreamChat(
               const data = JSON.parse(line.slice(6))
               switch (data.type) {
                 case 'content':
-                  onMessage(data.content, 'content')
+                  onMessage(data.content)
                   break
                 case 'answer':
-                  onMessage(data.content, 'answer')
+                  onMessage(data.content)
                   break
                 case 'sources':
-                  onSources(data.sources || [], data.session_id)
+                  onSources(data.sources || [])
                   break
                 case 'error':
                   onError(data.content)
@@ -106,7 +106,7 @@ export function createStreamChat(
                   onDone()
                   break
               }
-            } catch (e) {
+            } catch {
               // 忽略解析错误
             }
           }
@@ -116,8 +116,8 @@ export function createStreamChat(
       if (!finished) {
         onDone()
       }
-    } catch (e: any) {
-      if (e.name !== 'AbortError') {
+    } catch (e: unknown) {
+      if (e instanceof Error && e.name !== 'AbortError') {
         // 自动重试
         if (retryCount < maxRetries) {
           retryCount++
